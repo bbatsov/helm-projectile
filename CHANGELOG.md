@@ -6,6 +6,8 @@
 
 ## master (unreleased)
 
+## 1.7.1 (2026-12-24)
+
 ### Bugs fixed
 
 * [#221](https://github.com/bbatsov/helm-projectile/issues/221): Build the search ignores from Projectile's gitignore-style patterns (`projectile-filtering-patterns`), instead of the `projectile-ignored-files-rel`/`projectile-ignored-directories-rel`/`projectile-patterns-to-ignore` path lists that Projectile 3.3 removed.
