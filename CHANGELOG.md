@@ -13,6 +13,7 @@
 ### Changes
 
 * [#223](https://github.com/bbatsov/helm-projectile/pull/223): Require Helm 4.0.1, the first release with the "Find file in other tab" action the other-tab commands rely on (with older Helm they silently opened files in the current window).
+* [#224](https://github.com/bbatsov/helm-projectile/pull/224): Open `helm-projectile-find-file`, its variants and the dwim commands much faster on large projects (0.4s instead of 5.7s on a 150k-file project), and without a remote call per project file on remote ones.
 
 ## 1.7.1 (2026-12-24)
 
