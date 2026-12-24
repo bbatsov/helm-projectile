@@ -616,20 +616,27 @@ Meant to be added to `helm-cleanup-hook', from which it removes
     (add-hook 'helm-after-update-hook #'helm-projectile--move-to-real)
     (add-hook 'helm-cleanup-hook #'helm-projectile--remove-move-to-real)))
 
-(defclass helm-source-projectile-file (helm-source-sync)
+(defun helm-projectile--call-with-dir-locals (fn)
+  "Call FN with the current project's dir-local settings applied.
+Return nil outside a project."
+  (when (projectile-project-p)
+    (with-temp-buffer
+      (hack-dir-local-variables-non-file-buffer)
+      (funcall fn))))
+
+;; Helm matches the plain relative names, and only the candidates it shows
+;; become (DISPLAY . REAL) pairs.
+(defclass helm-source-projectile-file (helm-source-in-buffer)
   ((before-init-hook :initform 'helm-source-projectile-files-list-before-init-hook)
-   (candidates
-    :initform (lambda ()
-                (when (projectile-project-p)
-                  (with-temp-buffer
-                    (hack-dir-local-variables-non-file-buffer)
-                    (helm-projectile--files-display-real (projectile-current-project-files)
-                                                         (projectile-project-root))))))
+   (data :initform (lambda ()
+                     (helm-projectile--call-with-dir-locals
+                      #'projectile-current-project-files)))
+   (filter-one-by-one :initform #'helm-projectile--display-real)
    (filtered-candidate-transformer
-    ;; Runs on every input change, so keep it cheap: unlike the candidates
-    ;; function it doesn't list project files, so it needs neither a temp
-    ;; buffer nor a `hack-dir-local-variables-non-file-buffer' filesystem walk
-    ;; (which would search for `.dir-locals.el' up the tree on each keystroke).
+    ;; Runs on every input change, so keep it cheap: unlike the data function
+    ;; it doesn't list project files, so it needs neither a temp buffer nor a
+    ;; `hack-dir-local-variables-non-file-buffer' filesystem walk (which
+    ;; would search for `.dir-locals.el' up the tree on each keystroke).
     :initform (lambda (files _source)
                 (let* ((root (projectile-project-root))
                        (file-at-root (file-relative-name (expand-file-name helm-pattern root))))
@@ -700,11 +707,11 @@ Meant to be added to `helm-cleanup-hook', from which it removes
   "Helm source definition for Projectile files.")
 
 (defvar helm-source-projectile-files-in-all-projects-list
-  (helm-build-sync-source "Projectile files in all Projects"
-    :candidates (lambda ()
-                  (with-helm-current-buffer
-                    (let ((projectile-require-project-root nil))
-                      (projectile-all-project-files))))
+  (helm-build-in-buffer-source "Projectile files in all Projects"
+    :data (lambda ()
+            (with-helm-current-buffer
+              (let ((projectile-require-project-root nil))
+                (projectile-all-project-files))))
     :keymap helm-projectile-find-file-map
     :help-message 'helm-ff-help-message
     :mode-line helm-read-file-name-mode-line-string
@@ -829,15 +836,14 @@ Meant to be added to `helm-cleanup-hook', from which it removes
     ("Silver searcher (ag) in directory `C-S-a'" . helm-projectile--switch-project-and-ag-action)
     ("Ripgrep (rg) in directory `C-S-r'" . helm-projectile--switch-project-and-rg-action)))
 
-(defclass helm-source-projectile-directory (helm-source-sync)
-  ((candidates :initform (lambda ()
-                           (when (projectile-project-p)
-                             (with-temp-buffer
-                               (hack-dir-local-variables-non-file-buffer)
-                               (let ((dirs (if projectile-find-dir-includes-top-level
-                                               (append '("./") (projectile-current-project-dirs))
-                                             (projectile-current-project-dirs))))
-                                 (helm-projectile--files-display-real dirs (projectile-project-root)))))))
+(defclass helm-source-projectile-directory (helm-source-in-buffer)
+  ((data :initform (lambda ()
+                     (helm-projectile--call-with-dir-locals
+                      (lambda ()
+                        (if projectile-find-dir-includes-top-level
+                            (cons "./" (projectile-current-project-dirs))
+                          (projectile-current-project-dirs))))))
+   (filter-one-by-one :initform #'helm-projectile--display-real)
    (fuzzy-match :initform (symbol-value 'helm-projectile-fuzzy-match))
    (action-transformer :initform #'helm-find-files-action-transformer)
    (keymap :initform (let ((map (make-sparse-keymap)))
@@ -974,11 +980,10 @@ Meant to be added to `helm-cleanup-hook', from which it removes
 (defvar helm-source-projectile-recentf-list
   (helm-build-sync-source "Projectile recent files"
     :candidates (lambda ()
-                  (when (projectile-project-p)
-                    (with-temp-buffer
-                      (hack-dir-local-variables-non-file-buffer)
-                      (helm-projectile--files-display-real (projectile-recentf-files)
-                                                           (projectile-project-root)))))
+                  (helm-projectile--call-with-dir-locals
+                   (lambda ()
+                     (helm-projectile--files-display-real (projectile-recentf-files)
+                                                          (projectile-project-root)))))
     :fuzzy-match helm-projectile-fuzzy-match
     :keymap helm-projectile-find-file-map
     :help-message 'helm-ff-help-message
@@ -1204,27 +1209,47 @@ effect immediately."
                          'helm-source-projectile-buffers-other-frame-list
                          "Switch to buffer (other frame): " nil helm-buffers-truncate-lines)
 
+(defun helm-projectile--file-display-real (file root)
+  "Return the (DISPLAY . REAL) pair for FILE, a name relative to ROOT.
+DISPLAY is FILE with the faces `helm-find-files' gives it, REAL its
+absolute name.  A directory is a name ending in a slash."
+  (let ((real (expand-file-name file root)))
+    (if (file-remote-p root)
+        ;; As `helm-find-files' does remotely: the faces would cost a
+        ;; remote call or two for each file.
+        (cons (propertize file 'face (if (directory-name-p file)
+                                         'helm-ff-directory
+                                       'helm-ff-file))
+              real)
+      ;; `helm-ff-filter-candidate-one-by-one' (as `helm-find-files' uses it)
+      ;; returns only the last component of a name with a directory in it,
+      ;; so the directory part is put back in front of it here.
+      (let* ((default-directory root)
+             (display (car (helm-ff-filter-candidate-one-by-one file nil t)))
+             (directory (file-name-directory file)))
+        (cons (if directory
+                  (concat (if-let* ((face (get-text-property 0 'face display)))
+                              (propertize directory 'face face)
+                            directory)
+                          (unless (directory-name-p file) display))
+                display)
+              real)))))
+
 (defun helm-projectile--files-display-real (files root)
   "Create (DISPLAY . REAL) pairs with FILES and ROOT.
 
   DISPLAY is the short file name.  REAL is the full path."
-  ;; Use `helm-ff-filter-candidate-one-by-one' (just like `helm-find-files-get-candidates' does).
-  ;; With a twist that some of files may contain a directory component.
-  ;; In such a case `helm-ff-filter-candidate-one-by-one' just returns a file component,
-  ;; so we the do a concatenation of file and directory components manually.
-  (cl-loop with default-directory = root
-           for file in files
-           collect (let ((file-res (helm-ff-filter-candidate-one-by-one file nil t)))
-                     (setcdr file-res (expand-file-name file root))
-                     (if-let* ((directory (file-name-directory file)))
-                         (cons (concat (if-let* ((face (get-text-property
-                                                        0 'face (car file-res))))
-                                           (propertize directory 'face face)
-                                         directory)
-                                       (unless (file-directory-p file)
-                                         (car file-res)))
-                               (cdr file-res))
-                       file-res))))
+  (mapcar (lambda (file) (helm-projectile--file-display-real file root)) files))
+
+(defun helm-projectile--display-real (file)
+  "Return the (DISPLAY . REAL) pair for FILE, relative to the project root.
+The project file sources decorate each candidate Helm shows with it.
+The root is that of the session's buffer, which keeps the directory the
+session started in, also when `helm-resume' brings it back from another
+project's buffer."
+  (helm-projectile--file-display-real
+   file (with-current-buffer (or (get-buffer helm-buffer) (current-buffer))
+          (projectile-project-root))))
 
 (defun helm-projectile--files-stream-command ()
   "Return the shell command that streams the current project's files.
@@ -1315,10 +1340,9 @@ ACTIONS and PROMPT with other selected files."
          (files (projectile-select-files project-files)))
     (if (= (length files) 1)
         (funcall one-candidate-action (expand-file-name (car files) (projectile-project-root)))
-      (helm :sources (helm-build-sync-source "Projectile files"
-                       :candidates (if (> (length files) 1)
-                                       (helm-projectile--files-display-real files project-root)
-                                     (helm-projectile--files-display-real project-files project-root))
+      (helm :sources (helm-build-in-buffer-source "Projectile files"
+                       :data (lambda () (if (> (length files) 1) files project-files))
+                       :filter-one-by-one #'helm-projectile--display-real
                        :fuzzy-match helm-projectile-fuzzy-match
                        :action-transformer #'helm-find-files-action-transformer
                        :keymap helm-projectile-find-file-map

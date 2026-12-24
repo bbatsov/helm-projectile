@@ -324,16 +324,17 @@
             :not :to-match "finding files in project")))
 
 (describe "helm-projectile file source transformer"
-  ;; The transformer runs on every keystroke, so it must not do the
-  ;; `.dir-locals.el' filesystem walk that the candidates function needs.
+  ;; The transformers run on every keystroke, so they must not do the
+  ;; `.dir-locals.el' filesystem walk that the data function needs.
   (it "does not hack dir-local variables on every update"
     (spy-on 'hack-dir-local-variables-non-file-buffer)
     (spy-on 'projectile-project-root :and-return-value "/proj/")
     (let* ((src (helm-source-projectile-file :name "t"))
-           (transformer (slot-value src 'filtered-candidate-transformer))
+           (shown (list (funcall (slot-value src 'filter-one-by-one) "a.el")))
            (helm-pattern ""))
-      (expect (funcall transformer '(("a.el" . "/proj/a.el")) src)
-              :to-equal '(("a.el" . "/proj/a.el")))
+      (expect (mapcar #'cdr (funcall (slot-value src 'filtered-candidate-transformer)
+                                     shown src))
+              :to-equal '("/proj/a.el"))
       (expect 'hack-dir-local-variables-non-file-buffer
               :not :to-have-been-called))))
 
@@ -669,6 +670,69 @@
     (let (opened)
       (helm-projectile--find-file-dwim-1 (lambda (f) (setq opened f)) nil "Find: ")
       (expect opened :to-equal "/proj/a.el"))))
+
+(describe "helm-projectile in-buffer file sources"
+  (it "lists the project's files as plain relative names"
+    (helm-projectile-test-with-sandbox
+      (helm-projectile-test-with-files '(".projectile" "a.el" "sub/b.el")
+        ;; Whether `.projectile' is listed depends on the tool (fd skips it).
+        (expect (remove ".projectile"
+                        (funcall (slot-value (helm-source-projectile-file :name "t") 'data)))
+                :to-have-same-items-as '("a.el" "sub/b.el")))))
+
+  (it "pairs the directories Helm shows with their absolute paths"
+    (helm-projectile-test-with-sandbox
+      (helm-projectile-test-with-files '(".projectile" "sub/b.el")
+        (let ((src (helm-source-projectile-directory :name "t")))
+          (expect (funcall (slot-value src 'filter-one-by-one) "sub/")
+                  :to-equal `("sub/" . ,(expand-file-name "sub/")))))))
+
+  (it "hands dwim's fallback every project file as plain names"
+    (helm-projectile-test-with-sandbox
+      (helm-projectile-test-with-files '(".projectile" "a.el" "b.el")
+        (spy-on 'projectile-select-files :and-return-value nil)
+        (spy-on 'helm)
+        (helm-projectile--find-file-dwim-1 #'ignore nil "Find: ")
+        (let ((src (helm-projectile-test--sources)))
+          (expect (remove ".projectile" (funcall (assoc-default 'data src)))
+                  :to-have-same-items-as '("a.el" "b.el"))
+          (expect (assoc-default 'filter-one-by-one src)
+                  :to-be #'helm-projectile--display-real)))))
+
+  (it "pairs the names with the root of the project the session started in"
+    ;; `helm-resume' makes the buffer it is called from `helm-current-buffer'.
+    (helm-projectile-test-with-sandbox
+      (let ((root default-directory))
+        (helm-projectile-test-with-files '("a/.projectile" "a/x.el" "b/.projectile")
+          (let ((helm-buffer " *helm-projectile-test*")
+                (helm-current-buffer (find-file-noselect (expand-file-name "b/.projectile"))))
+            (unwind-protect
+                (progn
+                  (with-current-buffer (get-buffer-create helm-buffer)
+                    (setq default-directory (expand-file-name "a/" root)))
+                  (expect (cdr (helm-projectile--display-real "x.el"))
+                          :to-equal (expand-file-name "a/x.el" root)))
+              (kill-buffer helm-buffer)
+              (kill-buffer helm-current-buffer)))))))
+
+  (it "gives dwim an empty list rather than no data in a project without files"
+    (spy-on 'projectile-current-project-files :and-return-value nil)
+    (spy-on 'projectile-project-root :and-return-value "/proj/")
+    (spy-on 'projectile-select-files :and-return-value nil)
+    (spy-on 'helm)
+    (helm-projectile--find-file-dwim-1 #'ignore nil "Find: ")
+    (let ((src (helm-projectile-test--sources)))
+      (expect (functionp (assoc-default 'data src)) :to-be-truthy)
+      (expect (funcall (assoc-default 'data src)) :to-be nil)))
+
+  (it "skips the faces that need a remote call for each file"
+    (spy-on 'helm-ff-filter-candidate-one-by-one)
+    (expect (helm-projectile--file-display-real "sub/a.el" "/ssh:host:/proj/")
+            :to-equal '("sub/a.el" . "/ssh:host:/proj/sub/a.el"))
+    (expect (get-text-property
+             0 'face (car (helm-projectile--file-display-real "sub/" "/ssh:host:/proj/")))
+            :to-be 'helm-ff-directory)
+    (expect 'helm-ff-filter-candidate-one-by-one :not :to-have-been-called)))
 
 (describe "helm-projectile--find-other-file-1"
   (it "runs the one-candidate action when a single other file exists"
