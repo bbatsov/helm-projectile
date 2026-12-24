@@ -264,6 +264,24 @@
       (expect (helm-projectile-test--sources)
               :to-be 'helm-source-projectile-files-streaming-other-frame))))
 
+(describe "helm-ff-default-directory in a helm-projectile session"
+  ;; The file sources reuse `helm-find-files-map' and its actions, and several
+  ;; of those (`M-g a', `M-g g', `C-/'...) act on `helm-ff-default-directory'.
+  ;; Outside `helm-find-files' it is nil, so they failed with
+  ;; (wrong-type-argument stringp nil).
+  (it "binds it to the project root for every session that offers those actions"
+    (helm-projectile-test-with-sandbox
+      (helm-projectile-test-with-files '(".projectile" "foo.h" "foo.c" "foo.cpp")
+        (let (seen)
+          (spy-on 'helm :and-call-fake (lambda (&rest _) (push helm-ff-default-directory seen)))
+          (helm-projectile-find-file)
+          (helm-projectile)
+          (helm-projectile-find-file-dwim)
+          (with-current-buffer (find-file-noselect "foo.h")
+            (unwind-protect (helm-projectile-find-other-file)
+              (kill-buffer)))
+          (expect seen :to-equal (make-list 4 (projectile-project-root))))))))
+
 (describe "helm-projectile--switch-project-and-ag-action"
   ;; A directory name can legally contain a `%'; the error path used to feed
   ;; it straight to `error' as a format string, which crashed with "Not enough
