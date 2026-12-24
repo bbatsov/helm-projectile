@@ -1035,6 +1035,9 @@ Defaults is `helm-projectile-truncate-lines'."
        (unless ,not-require-root
          (user-error "You're not in a project")))
      (let ((helm-ff-transformer-show-only-basename nil)
+           ;; The find-files actions the file sources reuse (`M-g a', `C-/',
+           ;; copy, touch...) act on it, and only `helm-find-files' sets it.
+           (helm-ff-default-directory (or (projectile-project-root) default-directory))
            ;; for consistency, we should just let Projectile take care of ignored files
            (helm-boring-file-regexp-list nil))
        (helm :sources ,source
@@ -1307,6 +1310,7 @@ Execute ONE-CANDIDATE-ACTION when there is a single file returned by
 `projectile-select-files' (which see).  Otherwise display a Helm with
 ACTIONS and PROMPT with other selected files."
   (let* ((project-root (projectile-project-root))
+         (helm-ff-default-directory project-root)
          (project-files (projectile-current-project-files))
          (files (projectile-select-files project-files)))
     (if (= (length files) 1)
@@ -1373,7 +1377,8 @@ variable `projectile-other-file-alist'."
         (if (= (length other-files) 1)
             (funcall one-candidate-action (expand-file-name (car other-files) project-root))
           (progn
-            (let* ((helm-ff-transformer-show-only-basename nil))
+            (let* ((helm-ff-transformer-show-only-basename nil)
+                   (helm-ff-default-directory project-root))
               (helm :sources (helm-build-sync-source "Projectile other files"
                                :candidates (helm-projectile--files-display-real other-files project-root)
                                :keymap helm-projectile-find-file-map
@@ -1977,7 +1982,8 @@ If invoked outside of a project, displays a list of known projects to jump."
   (if (not (projectile-project-p))
       (helm-projectile-switch-project arg)
     (projectile-maybe-invalidate-cache arg)
-    (let ((helm-ff-transformer-show-only-basename nil))
+    (let ((helm-ff-transformer-show-only-basename nil)
+          (helm-ff-default-directory (projectile-project-root)))
       (helm :sources helm-projectile-sources-list
             :buffer "*helm projectile*"
             :truncate-lines helm-projectile-truncate-lines

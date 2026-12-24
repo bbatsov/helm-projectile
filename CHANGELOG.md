@@ -6,6 +6,10 @@
 
 ## master (unreleased)
 
+### Bugs fixed
+
+* [#223](https://github.com/bbatsov/helm-projectile/pull/223): Fix the find-files actions that act on a directory (`M-g a`, `M-g g`, `C-/`, locate, copy, touch and others) failing with `(wrong-type-argument stringp nil)` in helm-projectile's commands; they now act on the project root.
+
 ## 1.7.1 (2026-12-24)
 
 ### Bugs fixed
