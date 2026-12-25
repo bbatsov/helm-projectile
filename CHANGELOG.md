@@ -9,6 +9,7 @@
 ### Bugs fixed
 
 * [#223](https://github.com/bbatsov/helm-projectile/pull/223): Fix the find-files actions that act on a directory (`M-g a`, `M-g g`, `C-/`, locate, copy, touch and others) failing with `(wrong-type-argument stringp nil)` in helm-projectile's commands; they now act on the project root.
+* [#225](https://github.com/bbatsov/helm-projectile/pull/225): Fix the streaming file picker (`helm-projectile-find-file-streaming`, and `helm-projectile-find-file` with the `streaming` strategy) not narrowing on the typed pattern, restarting its listing on every keystroke, listing files Projectile leaves out, and coming back from `helm-resume` with only the files listed before it was quit.
 
 ### Changes
 

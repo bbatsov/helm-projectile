@@ -208,19 +208,153 @@
     (expect (commandp 'helm-projectile-find-file-streaming) :to-be-truthy)
     (expect (boundp 'helm-source-projectile-files-streaming) :to-be-truthy))
 
-  (it "builds a newline-translating shell command from the project's indexer"
-    (spy-on 'projectile-project-root :and-return-value "/proj/")
-    (spy-on 'projectile-project-vcs :and-return-value 'git)
-    (spy-on 'projectile-get-ext-command
-            :and-return-value "git ls-files -zco --exclude-standard")
-    (expect (helm-projectile--files-stream-command)
-            :to-equal "git ls-files -zco --exclude-standard | tr '\\000' '\\n'"))
+  (it "lists with the producer's command, which carries the ignore rules"
+    (spy-on 'projectile-project-files-producer
+            :and-return-value '(:vcs git :command "git ls-files -zco -- ':(exclude)vendor/**'"))
+    (spy-on 'projectile-get-ext-command :and-return-value "git ls-files -zco")
+    (expect (helm-projectile--stream-command "/proj/")
+            :to-equal (cons "git ls-files -zco -- ':(exclude)vendor/**'" nil)))
+
+  (it "applies the ignore rules itself when the command could not take them"
+    (spy-on 'projectile-project-files-producer
+            :and-return-value '(:vcs none :command "find . -type f -print0"))
+    (spy-on 'projectile-get-ext-command :and-return-value "find . -type f -print0")
+    (expect (helm-projectile--stream-command "/proj/")
+            :to-equal (cons "find . -type f -print0" t)))
+
+  (it "leaves the ignore rules out when alien indexing skips them"
+    (spy-on 'projectile-project-files-producer
+            :and-return-value '(:vcs none :command "find . -type f -print0"))
+    (spy-on 'projectile-get-ext-command :and-return-value "find . -type f -print0")
+    (let ((projectile-indexing-method 'alien)
+          (projectile-alien-honors-ignores nil))
+      (expect (cdr (helm-projectile--stream-command "/proj/")) :to-be nil)))
 
   (it "errors when external-command indexing is unavailable"
-    (spy-on 'projectile-project-root :and-return-value "/proj/")
-    (spy-on 'projectile-project-vcs :and-return-value 'none)
-    (spy-on 'projectile-get-ext-command :and-return-value nil)
-    (expect (helm-projectile--files-stream-command) :to-throw 'user-error))
+    (spy-on 'projectile-project-files-producer :and-return-value '(:command nil))
+    (expect (helm-projectile--stream-command "/proj/") :to-throw 'user-error))
+
+  (it "appends complete names to the buffer and hands back the incomplete one"
+    (with-temp-buffer
+      (expect (helm-projectile--stream-insert (current-buffer) "" "./a.el\0sub/b" nil)
+              :to-equal "sub/b")
+      (expect (helm-projectile--stream-insert (current-buffer) "sub/b" ".el\0" nil)
+              :to-equal "")
+      (expect (buffer-string) :to-equal "a.el\nsub/b.el\n")))
+
+  (it "filters the names in the candidate buffer, where the dir-locals apply"
+    (let (filtered-in)
+      (with-temp-buffer
+        (let ((candidates (current-buffer)))
+          (with-temp-buffer
+            (helm-projectile--stream-insert
+             candidates "" "a.el\0vendor/c.el\0"
+             (lambda (files)
+               (setq filtered-in (current-buffer))
+               (remove "vendor/c.el" files))))
+          (expect (buffer-string) :to-equal "a.el\n")
+          (expect filtered-in :to-be candidates)))))
+
+  (it "has no filter when Projectile would list every name"
+    (spy-on 'projectile-get-project-directories :and-return-value '("/proj/"))
+    (let ((projectile-indexing-method 'alien))
+      (cl-progv (list (helm-projectile-test--global-regexps-var)) '(("\\.log\\'"))
+        (expect (helm-projectile--stream-filter "/proj/" nil) :to-be nil))))
+
+  (it "drops the ignored names when the command can't"
+    (spy-on 'projectile-get-project-directories :and-return-value '("/proj/"))
+    (spy-on 'projectile-remove-ignored
+            :and-call-fake (lambda (files) (remove "vendor/c.el" files)))
+    (expect (funcall (helm-projectile--stream-filter "/proj/" t) '("a.el" "vendor/c.el"))
+            :to-equal '("a.el")))
+
+  (it "keeps only the dirconfig's kept directories"
+    (helm-projectile-test-with-sandbox
+      (helm-projectile-test-with-files '("src/" "lib/")
+        (write-region "+src\n+/lib\n" nil ".projectile" nil 'silent)
+        (expect (funcall (helm-projectile--stream-filter default-directory nil)
+                         '("src/a.el" "srcx/b.el" "lib/c.el" "test/d.el" ".projectile"))
+                :to-equal '("src/a.el" "lib/c.el")))))
+
+  (it "drops the names the global ignore regexps match under native indexing"
+    (spy-on 'projectile-get-project-directories :and-return-value '("/proj/"))
+    (let ((projectile-indexing-method 'native))
+      (cl-progv (list (helm-projectile-test--global-regexps-var))
+          '(("\\`/proj/tmp/" "\\.log\\'"))
+        (expect (funcall (helm-projectile--stream-filter "/proj/" nil)
+                         '("a.el" "b.log" "tmp/c.el" "x/tmp/d.el"))
+                :to-equal '("a.el" "x/tmp/d.el")))))
+
+  (it "fills the candidate buffer from the listing process"
+    (helm-projectile-test-with-sandbox
+      (with-temp-buffer
+        (let ((candidates (current-buffer)))
+          (spy-on 'projectile-project-root :and-return-value default-directory)
+          ;; The last name has no NUL after it, as with some listing tools.
+          (spy-on 'helm-projectile--stream-command
+                  :and-return-value '("printf 'a.el\\000./b.el\\000c.el'"))
+          (spy-on 'helm-init-candidates-in-buffer :and-return-value candidates)
+          (spy-on 'helm-projectile--stream-schedule-update)
+          (unwind-protect
+              (progn
+                (helm-projectile--stream-init)
+                (while (process-live-p helm-projectile--stream-process)
+                  (accept-process-output helm-projectile--stream-process 0.1))
+                ;; Let the sentinel run.
+                (accept-process-output nil 0.1)
+                (expect (buffer-string) :to-equal "a.el\nb.el\nc.el\n")
+                (expect 'helm-projectile--stream-schedule-update :to-have-been-called))
+            (helm-projectile--stream-cleanup))))))
+
+  (it "says so when the listing command fails"
+    (helm-projectile-test-with-sandbox
+      (with-temp-buffer
+        (spy-on 'projectile-project-root :and-return-value default-directory)
+        (spy-on 'helm-projectile--stream-command :and-return-value '("exit 3"))
+        (spy-on 'helm-init-candidates-in-buffer :and-return-value (current-buffer))
+        (spy-on 'helm-projectile--stream-schedule-update)
+        (spy-on 'message)
+        (unwind-protect
+            (progn
+              (helm-projectile--stream-init)
+              (while (process-live-p helm-projectile--stream-process)
+                (accept-process-output helm-projectile--stream-process 0.1))
+              (accept-process-output nil 0.1)
+              (expect 'message :to-have-been-called-with
+                      "Listing the project's files failed (exit status %d)" 3))
+          (helm-projectile--stream-cleanup)))))
+
+  (it "says so when the listing can't be started"
+    (helm-projectile-test-with-sandbox
+      (with-temp-buffer
+        (spy-on 'projectile-project-root :and-return-value default-directory)
+        (spy-on 'helm-projectile--stream-command :and-return-value '("true"))
+        (spy-on 'helm-init-candidates-in-buffer :and-return-value (current-buffer))
+        (spy-on 'make-process :and-return-value nil)
+        (expect (helm-projectile--stream-init) :to-throw 'user-error))))
+
+  (it "lists the files again, for the session's project, when the session is resumed"
+    (expect (assoc-default 'resume helm-source-projectile-files-streaming)
+            :to-be 'helm-projectile--stream-resume)
+    (spy-on 'helm-projectile--session-root :and-return-value "/proj/")
+    (spy-on 'helm-projectile--stream-init)
+    (helm-projectile--stream-resume)
+    (expect 'helm-projectile--stream-init :to-have-been-called-with "/proj/"))
+
+  (it "stops the listing when the session ends"
+    (helm-projectile-test-with-sandbox
+      (with-temp-buffer
+        (spy-on 'projectile-project-root :and-return-value default-directory)
+        (spy-on 'helm-projectile--stream-command :and-return-value '("sleep 10"))
+        (spy-on 'helm-init-candidates-in-buffer :and-return-value (current-buffer))
+        (helm-projectile--stream-init)
+        (helm-projectile--stream-schedule-update)
+        (let ((process helm-projectile--stream-process)
+              (timer helm-projectile--stream-timer))
+          (helm-projectile--stream-cleanup)
+          (expect (process-live-p process) :not :to-be-truthy)
+          (expect (memq timer timer-list) :not :to-be-truthy)
+          (expect helm-projectile--stream-timer :to-be nil)))))
 
   (it "defines an other-window and other-frame streaming source"
     (expect (boundp 'helm-source-projectile-files-streaming-other-window) :to-be-truthy)
