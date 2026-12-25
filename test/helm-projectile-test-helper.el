@@ -81,7 +81,8 @@ string from Projectile's ignore computation."
   (let (command)
     (cl-letf (((symbol-function 'helm)
                (lambda (&rest _) (setq command helm-grep-default-command))))
-      (let ((helm-projectile-ignore-strategy 'search-tool))
+      (let ((helm-projectile-ignore-strategy 'search-tool)
+            (helm--local-variables nil))
         (apply #'helm-projectile-grep-or-ack args)))
     command))
 
@@ -95,7 +96,8 @@ plain three-slot string so only the ignore globs vary."
                (lambda (&rest _) (setq command helm-grep-ag-command)))
               ((symbol-function 'helm-grep--ag-command) (lambda (&rest _) searcher)))
       (let ((helm-projectile-ignore-strategy 'projectile)
-            (helm-grep-ag-command "ag %s %s %s"))
+            (helm-grep-ag-command "ag %s %s %s")
+            (helm--local-variables nil))
         (helm-projectile--ag-1 "/proj/" nil options)))
     command))
 

@@ -12,6 +12,7 @@
 * [#225](https://github.com/bbatsov/helm-projectile/pull/225): Fix the streaming file picker (`helm-projectile-find-file-streaming`, and `helm-projectile-find-file` with the `streaming` strategy) not narrowing on the typed pattern, restarting its listing on every keystroke, listing files Projectile leaves out, and coming back from `helm-resume` with only the files listed before it was quit.
 * [#226](https://github.com/bbatsov/helm-projectile/pull/226): Fix users' `helm-setup-user-source` methods on helm-projectile's sources: one on a source class now reaches its other-window, other-frame and other-tab variants, and one on the project sources no longer replaces their actions and keymap.
 * [#226](https://github.com/bbatsov/helm-projectile/pull/226): Start `helm-projectile-ag` and `helm-projectile-rg` with the region or symbol at point outside `helm-projectile-mode` too, which no longer advises `helm-grep-ag-1` for every caller (the advice dropped the `DEFAULT` argument Helm 4.0.5 added).
+* [#226](https://github.com/bbatsov/helm-projectile/pull/226): Fix a resumed (`helm-resume`) search losing helm-projectile's settings once its pattern changed: `helm-projectile-grep` and `helm-projectile-ack` then found nothing, and `helm-projectile-ag` and `helm-projectile-rg` searched the ignored files.
 
 ### Changes
 
