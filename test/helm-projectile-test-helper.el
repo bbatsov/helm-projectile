@@ -30,6 +30,13 @@
 (require 'cl-lib)
 (require 'dired)
 
+(defun helm-projectile-test--global-regexps-var ()
+  "Return the name Projectile reads its global ignore regexps from.
+It was renamed in Projectile 3.4.0."
+  (if (boundp 'projectile-globally-ignored-file-regexps)
+      'projectile-globally-ignored-file-regexps
+    'projectile-global-ignore-file-patterns))
+
 (defmacro helm-projectile-test-with-sandbox (&rest body)
   "Run BODY with `default-directory' bound to a fresh temporary directory.
 The directory is created before BODY and deleted afterwards, so a suite

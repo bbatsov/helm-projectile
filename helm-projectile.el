@@ -1103,8 +1103,7 @@ Defaults is `helm-projectile-truncate-lines'."
 
 `sync' (the default) builds the whole file index up front, then hands it
 to Helm.  It is battle-tested and pulls in the extra sources, like the
-files of the current Dired buffer, plus the \"type a brand new file
-name\" behavior.
+files of the current Dired buffer.
 
 `streaming' streams candidates as Projectile's own indexing command
 prints them, so the picker appears instantly on large or remote projects
@@ -1241,61 +1240,211 @@ absolute name.  A directory is a name ending in a slash."
   DISPLAY is the short file name.  REAL is the full path."
   (mapcar (lambda (file) (helm-projectile--file-display-real file root)) files))
 
+(defun helm-projectile--session-root ()
+  "Return the root of the project the Helm session started in.
+That is the project of the session's buffer, which keeps the directory
+the session started in, also when `helm-resume' brings it back from
+another project's buffer."
+  (with-current-buffer (or (get-buffer helm-buffer) (current-buffer))
+    (projectile-project-root)))
+
 (defun helm-projectile--display-real (file)
   "Return the (DISPLAY . REAL) pair for FILE, relative to the project root.
-The project file sources decorate each candidate Helm shows with it.
-The root is that of the session's buffer, which keeps the directory the
-session started in, also when `helm-resume' brings it back from another
-project's buffer."
-  (helm-projectile--file-display-real
-   file (with-current-buffer (or (get-buffer helm-buffer) (current-buffer))
-          (projectile-project-root))))
+The project file sources decorate each candidate Helm shows with it."
+  (helm-projectile--file-display-real file (helm-projectile--session-root)))
 
-(defun helm-projectile--files-stream-command ()
-  "Return the shell command that streams the current project's files.
-The command is Projectile's own indexing command for the project's VCS
-\(see `projectile-get-ext-command'), so it honours the project's setup.
-Its NUL-separated output is piped through `tr' to newline-separate it,
-because Helm's process sources split their input on newlines.  Signals a
-`user-error' when external-command indexing is unavailable."
-  (let* ((default-directory (projectile-project-root))
-         (command (projectile-get-ext-command (projectile-project-vcs))))
+;; Not an async source: Helm doesn't match what an async source's process
+;; prints, and restarts the process on every keystroke.
+
+(defvar helm-projectile--stream-update-delay 0.2
+  "Seconds between redisplays of the streaming source while files arrive.
+At least 0.2, and three times what the last redisplay took, so that
+matching a big buffer doesn't take most of Emacs's time.")
+
+(defvar helm-projectile--stream-process nil
+  "The process listing files for the current streaming session.")
+
+(defvar helm-projectile--stream-timer nil
+  "The timer that redisplays the streaming session, while one is pending.")
+
+(defun helm-projectile--stream-command (root)
+  "Return (COMMAND . FILTER-P) for listing ROOT's files, NUL-separated.
+COMMAND is Projectile's indexing command, with the ignore rules folded in
+when the tool can take them (see `projectile-project-files-producer');
+FILTER-P is non-nil when they have to be applied to its output instead.
+Signals a `user-error' when external-command indexing is unavailable."
+  (let* ((producer (projectile-project-files-producer root))
+         (command (plist-get producer :command)))
     (unless (and (stringp command) (not (string-empty-p command)))
       (user-error "External-command indexing is unavailable for this project"))
-    ;; Octal \000 (not \0) so the escape is understood by both GNU and BSD tr.
-    (concat command " | tr '\\000' '\\n'")))
+    (cons command
+          (and (or projectile-alien-honors-ignores
+                   (not (eq projectile-indexing-method 'alien)))
+               (equal command (projectile-get-ext-command
+                               (plist-get producer :vcs) root))))))
 
-(defun helm-projectile--files-process ()
-  "Start the project indexing command as a process for streaming candidates."
-  (let ((default-directory (projectile-project-root)))
-    (start-process-shell-command
-     "helm-projectile-files" nil (helm-projectile--files-stream-command))))
+(defun helm-projectile--stream-filter (root filter-p)
+  "Return a function dropping the names Projectile would not list for ROOT.
+It takes and returns a list of root-relative names, and drops those
+outside the dirconfig's kept directories, those the ignore rules exclude
+when FILTER-P is non-nil (see `helm-projectile--stream-command'), and
+under native indexing those `projectile-globally-ignored-file-regexps'
+matches.  Return nil when nothing needs dropping.  Call it, and the
+function, with the project's dir-local settings in effect."
+  (let ((kept (let ((dirs (projectile-get-project-directories root)))
+                (unless (equal dirs (list root))
+                  (mapcar (lambda (dir)
+                            (file-name-as-directory (file-relative-name dir root)))
+                          dirs))))
+        (regexps (and (eq projectile-indexing-method 'native)
+                      ;; Renamed in Projectile 3.4.0.
+                      (symbol-value
+                       (if (boundp 'projectile-globally-ignored-file-regexps)
+                           'projectile-globally-ignored-file-regexps
+                         'projectile-global-ignore-file-patterns)))))
+    (when (or filter-p kept regexps)
+      (lambda (files)
+        (when kept
+          (setq files (seq-filter (lambda (file)
+                                    (seq-some (lambda (dir) (string-prefix-p dir file))
+                                              kept))
+                                  files)))
+        (when filter-p
+          (setq files (projectile-remove-ignored files)))
+        (when regexps
+          (let ((case-fold-search nil))
+            (setq files (seq-remove (lambda (file)
+                                      (let ((path (expand-file-name file root)))
+                                        (seq-some (lambda (re) (string-match-p re path))
+                                                  regexps)))
+                                    files))))
+        files))))
+
+(defun helm-projectile--stream-insert (buffer pending output filter)
+  "Append the complete file names in PENDING plus OUTPUT to BUFFER.
+Names are NUL-terminated; the trailing incomplete one is returned, to be
+passed back as PENDING with the next OUTPUT.  A leading \"./\" is
+dropped, and the names are passed through FILTER, when non-nil, in
+BUFFER (see `helm-projectile--stream-filter')."
+  (let* ((records (split-string (concat pending output) "\0"))
+         (files (mapcar (lambda (f) (string-remove-prefix "./" f))
+                        (delete "" (butlast records)))))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (when filter
+          (setq files (funcall filter files)))
+        (save-excursion
+          (goto-char (point-max))
+          (dolist (file files)
+            (insert file "\n")))))
+    (car (last records))))
+
+(defun helm-projectile--stream-update ()
+  "Redisplay the streaming session with the files listed so far.
+The selection stays on the candidate it was on."
+  (setq helm-projectile--stream-timer nil)
+  (when helm-alive-p
+    (let ((start (float-time)))
+      (with-helm-window
+        (let ((selection (helm-get-selection nil t)))
+          (helm-update (and (stringp selection)
+                            (concat "^" (regexp-quote selection) "$")))))
+      (setq helm-projectile--stream-update-delay
+            (max 0.2 (* 3 (- (float-time) start)))))))
+
+(defun helm-projectile--stream-schedule-update ()
+  "Redisplay the streaming session soon, unless that is already scheduled."
+  (unless helm-projectile--stream-timer
+    (setq helm-projectile--stream-timer
+          (run-with-timer helm-projectile--stream-update-delay nil
+                          #'helm-projectile--stream-update))))
+
+(defun helm-projectile--stream-cleanup ()
+  "Stop the listing process and the pending redisplay of a streaming session."
+  ;; Forget the process before killing it: its sentinel runs right away and
+  ;; must see it is no longer the session's.
+  (let ((process helm-projectile--stream-process))
+    (setq helm-projectile--stream-process nil)
+    (when (process-live-p process)
+      (delete-process process)))
+  (when (timerp helm-projectile--stream-timer)
+    (cancel-timer helm-projectile--stream-timer))
+  (setq helm-projectile--stream-timer nil))
+
+(defun helm-projectile--stream-init (&optional root)
+  "Start listing the project's files into the source's candidate buffer.
+ROOT defaults to the current project's root."
+  (helm-projectile--stream-cleanup)
+  (setq helm-projectile--stream-update-delay 0.2)
+  (let* ((root (or root (projectile-project-root)))
+         (buffer (helm-init-candidates-in-buffer 'global nil))
+         (default-directory root)
+         (shell (if (or (file-remote-p root)
+                        (not (memq system-type '(windows-nt ms-dos))))
+                    "/bin/sh"
+                  (executable-find "sh"))))
+    (unless shell
+      (user-error "Streaming needs a POSIX shell"))
+    ;; The command and the ignore rules are read with the project's
+    ;; dir-local settings, in the candidate buffer (a new one each session).
+    (with-current-buffer buffer
+      (setq default-directory root)
+      (hack-dir-local-variables-non-file-buffer))
+    (pcase-let* ((`(,command . ,filter-p)
+                  (with-current-buffer buffer (helm-projectile--stream-command root)))
+                 (filter (with-current-buffer buffer
+                           (helm-projectile--stream-filter root filter-p)))
+                 (pending ""))
+      (setq helm-projectile--stream-process
+            (make-process
+             :name "helm-projectile-files"
+             ;; Under a POSIX shell, as Projectile's async indexer runs it,
+             ;; with stderr kept out of the listing.
+             :command (list shell "-c" (concat "{ " command "; } 2>/dev/null"))
+             :file-handler t
+             :noquery t
+             :connection-type 'pipe
+             :filter (lambda (process output)
+                       (when (eq process helm-projectile--stream-process)
+                         (setq pending (helm-projectile--stream-insert
+                                        buffer pending output filter))
+                         (helm-projectile--stream-schedule-update)))
+             :sentinel (lambda (process _event)
+                         (unless (process-live-p process)
+                           ;; Flush the last name, which some tools don't
+                           ;; end with a NUL.
+                           (funcall (process-filter process) process "\0")
+                           (when (and (eq process helm-projectile--stream-process)
+                                      (eq (process-status process) 'exit)
+                                      (/= (process-exit-status process) 0))
+                             (message "Listing the project's files failed (exit status %d)"
+                                      (process-exit-status process)))))))
+      ;; A remote handler without `make-process' support returns nil.
+      (unless helm-projectile--stream-process
+        (user-error "Cannot run the listing command for %s" root)))))
+
+(defun helm-projectile--stream-resume ()
+  "List the files again when `helm-resume' brings a streaming session back.
+Its listing stopped when the session ended, maybe before it finished."
+  (helm-projectile--stream-init (helm-projectile--session-root)))
+
+(defclass helm-source-projectile-file-streaming (helm-source-projectile-file)
+  ((data :initform nil)
+   (init :initform #'helm-projectile--stream-init)
+   (resume :initform #'helm-projectile--stream-resume)
+   (cleanup :initform #'helm-projectile--stream-cleanup))
+  "The in-buffer file source, filled as Projectile's indexing command runs.")
 
 (defun helm-projectile--make-streaming-source (action)
-  "Build a Helm async source that streams the project's files.
+  "Build a Helm source that streams the project's files.
 ACTION is the Helm action list attached to the source (which see
 `helm-projectile-file-actions')."
-  (helm-build-async-source "Projectile files (streaming)"
-    :candidates-process #'helm-projectile--files-process
-    ;; Candidates arrive as project-relative paths; strip a leading "./"
-    ;; (as Projectile does) and pair each with its absolute path so the
-    ;; file actions get a real filename to act on.
-    :filtered-candidate-transformer
-    (lambda (candidates _source)
-      (helm-projectile--files-display-real
-       (mapcar (lambda (c) (string-remove-prefix "./" c)) candidates)
-       (projectile-project-root)))
-    :keymap helm-projectile-find-file-map
-    :help-message 'helm-ff-help-message
-    :mode-line helm-read-file-name-mode-line-string
-    :action action
-    :persistent-action #'helm-projectile-file-persistent-action
-    :persistent-help "Preview file"
-    :candidate-number-limit 9999))
+  (helm-make-source "Projectile files (streaming)" 'helm-source-projectile-file-streaming
+    :action action))
 
 (defvar helm-source-projectile-files-streaming
   (helm-projectile--make-streaming-source helm-projectile-file-actions)
-  "Helm async source that streams the project's files.
+  "Helm source that streams the project's files.
 Candidates are produced by Projectile's own indexing command and appear as
 they are listed, instead of blocking until the whole project is indexed.
 
