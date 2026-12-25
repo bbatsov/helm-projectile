@@ -88,10 +88,10 @@ string from Projectile's ignore computation."
 (defun helm-projectile-test--ag-command (searcher &optional options)
   "Return the `helm-grep-ag-command' built by `helm-projectile--ag-1'.
 SEARCHER is what `helm-grep--ag-command' should report (\"ag\", \"pt\" or
-\"rg\").  `helm-grep-ag' is stubbed and the command template reset to a
+\"rg\").  `helm-grep-ag-1' is stubbed and the command template reset to a
 plain three-slot string so only the ignore globs vary."
   (let (command)
-    (cl-letf (((symbol-function 'helm-grep-ag)
+    (cl-letf (((symbol-function 'helm-grep-ag-1)
                (lambda (&rest _) (setq command helm-grep-ag-command)))
               ((symbol-function 'helm-grep--ag-command) (lambda (&rest _) searcher)))
       (let ((helm-projectile-ignore-strategy 'projectile)

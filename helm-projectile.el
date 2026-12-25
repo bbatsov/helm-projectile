@@ -1855,38 +1855,15 @@ Use `helm-projectile-rg' or `helm-projectile-ag' instead."
                "use `helm-projectile-rg' or `helm-projectile-ag' instead."
                "1.7.0")
 
-(defvar helm-projectile--ag-input nil
-  "The value of input to be used in a next `helm-projectile-ag' call.")
-
-(defun helm-projectile--ag-automatic-input (args)
-  "Use active region or a symbol at point as a third element in ARGS.
-This function has been designed as an advice to `helm-grep-ag-1'.  Do not
-use directly."
-  (pcase-let ((`(,directory ,type ,input) args))
-    (list directory
-          type
-          (or input helm-projectile--ag-input))))
-
-;; `helm-projectile-mode' installs `helm-projectile--ag-automatic-input' as
-;; `:filter-args' advice on `helm-grep-ag-1'.  When calling `helm', the
-;; function `helm-grep-ag' uses symbol at point as an argument
-;; `:default-input' (via `helm-sources-using-default-as-input').  This however
-;; sets argument `:input' to an empty string.  As a result the shell command
-;; `ag' (or `rg', or `pt') is being run with the active region or a symbol at
-;; point as a search pattern, but typing in minibuffer starts search from
-;; scratch.  The advice uses the active region or symbol at point as an `input'
-;; argument to `helm-grep-ag-1', which ensures both `helm' arguments
-;; `:default-input' and `:input' are populated.
-
 (defun helm-projectile--ag--region-selection ()
-  "Return a default input for `helm-grep-ag'."
+  "Return the initial input for `helm-projectile-ag'."
   (when helm-projectile-set-input-automatically
     (if (region-active-p)
         (buffer-substring-no-properties (region-beginning) (region-end))
       (thing-at-point 'symbol))))
 
 (defun helm-projectile--ag-1 (directory input &optional options)
-  "Call `helm-grep-ag' with DIRECTORY.
+  "Search DIRECTORY with `helm-grep-ag-1'.
 DIRECTORY is the directory to search in.  INPUT is the value of default
 input to use for the search.  OPTIONS are explicit command line
 arguments to `helm-grep-ag-command'.  When called with a double or a
@@ -1911,9 +1888,18 @@ triple prefix argument, ask for TYPES (see `helm-grep-ag')."
                                                   " ")
                                        "%s" "%s"))
          (with-types (member current-prefix-arg '((16) (64))))
-         (current-prefix-arg nil)
-         (helm-projectile--ag-input input))
-    (helm-grep-ag directory with-types)))
+         (current-prefix-arg nil))
+    ;; Not `helm-grep-ag', which takes no INPUT: this is its TYPES prompt.
+    (helm-grep-ag-1 directory
+                    (helm-aif (and with-types (helm-grep-ag-get-types))
+                        (let ((com (capitalize (helm-grep--ag-command))))
+                          (require 'helm-adaptive)
+                          (helm-comp-read (format "%s type: " com) it
+                                          :must-match t
+                                          :marked-candidates t
+                                          :fc-transformer 'helm-adaptive-sort
+                                          :buffer (format "*helm %s types*" com))))
+                    input)))
 
 ;;;###autoload
 (defun helm-projectile-ag (&optional options)
@@ -1922,7 +1908,7 @@ When called with a single or a triple prefix argument, ask for OPTIONS.
 When called with a double or a triple prefix argument, ask for
 TYPES (see `helm-grep-ag').'
 
-This command uses `helm-grep-ag' to perform the search, so the actual
+This command uses `helm-grep-ag-1' to perform the search, so the actual
 searcher used is determined by the value of `helm-grep-ag-command'."
   (interactive (if (member current-prefix-arg '((4) (64)))
                    (list (helm-read-string "option: " ""
@@ -2109,9 +2095,7 @@ enabled."
                       (interactive)
                       (helm-run-after-exit 'helm-projectile-find-file nil)))
         (advice-add 'helm-find-file-or-marked
-                    :after #'helm-projectile-run-projectile-hooks-after-find-file)
-        (advice-add 'helm-grep-ag-1
-                    :filter-args #'helm-projectile--ag-automatic-input))
+                    :after #'helm-projectile-run-projectile-hooks-after-find-file))
     (if (where-is-internal 'helm-projectile-switch-project-other-window projectile-command-map nil t t)
         (define-key projectile-mode-map (kbd "4 p") nil)
       (define-key projectile-mode-map [remap projectile-switch-project-other-window] nil))
@@ -2120,8 +2104,7 @@ enabled."
       (define-key projectile-mode-map [remap projectile-switch-project-other-frame] nil))
     (define-key helm-etags-map (kbd "C-c p f") nil)
     (advice-remove 'helm-find-file-or-marked
-                   #'helm-projectile-run-projectile-hooks-after-find-file)
-    (advice-remove 'helm-grep-ag-1 #'helm-projectile--ag-automatic-input)))
+                   #'helm-projectile-run-projectile-hooks-after-find-file)))
 
 ;;;###autoload
 (define-minor-mode helm-projectile-mode
