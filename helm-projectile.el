@@ -303,7 +303,7 @@ When `projectile-switch-project-action' is `projectile-find-file' a
    (action :initform 'helm-source-projectile-projects-actions))
   "Helm source for known projectile projects.")
 
-(cl-defmethod helm-setup-user-source ((source helm-projectile-projects-source))
+(cl-defmethod helm--setup-source :after ((source helm-projectile-projects-source))
   "Make SOURCE specific to project switching.
 The `helm-projectile-projects-source` inherits from
 `helm-type-file` (which see), which sets up actions, keymap, and
@@ -329,7 +329,7 @@ to be specific to `helm-projectile-projects-source'."
 (defclass helm-projectile-projects-other-window-source (helm-projectile-projects-source)
   ())
 
-(cl-defmethod helm-setup-user-source :after ((source helm-projectile-projects-other-window-source))
+(cl-defmethod helm--setup-source :after ((source helm-projectile-projects-other-window-source))
   "Set `helm-projectile-switch-project-by-name-other-window' as the first action."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -339,7 +339,7 @@ to be specific to `helm-projectile-projects-source'."
 (defclass helm-projectile-projects-other-frame-source (helm-projectile-projects-source)
   ())
 
-(cl-defmethod helm-setup-user-source :after ((source helm-projectile-projects-other-frame-source))
+(cl-defmethod helm--setup-source :after ((source helm-projectile-projects-other-frame-source))
   "Set `helm-projectile-switch-project-by-name-other-frame' as the first action."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -349,7 +349,7 @@ to be specific to `helm-projectile-projects-source'."
 (defclass helm-projectile-projects-other-tab-source (helm-projectile-projects-source)
   ())
 
-(cl-defmethod helm-setup-user-source :after ((source helm-projectile-projects-other-tab-source))
+(cl-defmethod helm--setup-source :after ((source helm-projectile-projects-other-tab-source))
   "Set `helm-projectile-switch-project-by-name-other-tab' as the first action."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -667,7 +667,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-file-other-window (helm-source-projectile-file)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-file-other-window))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-file-other-window))
   "Make `helm-find-files-other-window' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -681,7 +681,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-file-other-frame (helm-source-projectile-file)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-file-other-frame))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-file-other-frame))
   "Make `find-file-other-frame' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -695,7 +695,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-file-other-tab (helm-source-projectile-file)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-file-other-tab))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-file-other-tab))
   "Make `helm-ff-find-file-other-tab' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -762,7 +762,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-dired-file-other-window (helm-source-projectile-dired-file)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-dired-file-other-window))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-dired-file-other-window))
   "Make `helm-find-files-other-window' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -777,7 +777,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-dired-file-other-frame (helm-source-projectile-dired-file)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-dired-file-other-frame))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-dired-file-other-frame))
   "Make `find-file-other-frame' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -792,7 +792,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-dired-file-other-tab (helm-source-projectile-dired-file)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-dired-file-other-tab))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-dired-file-other-tab))
   "Make `helm-ff-find-file-other-tab' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -872,7 +872,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-directory-other-window (helm-source-projectile-directory)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-directory-other-window))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-directory-other-window))
   "Make `helm-projectile-dired-find-dir-other-window' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -886,7 +886,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-directory-other-frame (helm-source-projectile-directory)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-directory-other-frame))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-directory-other-frame))
   "Make `helm-projectile-dired-find-dir-other-frame' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -900,7 +900,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-directory-other-tab (helm-source-projectile-directory)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-directory-other-tab))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-directory-other-tab))
   "Make `helm-projectile-dired-find-dir-other-tab' the first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -953,7 +953,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-buffer-other-window (helm-source-projectile-buffer)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-buffer-other-window))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-buffer-other-window))
   "Make `helm-buffer-switch-buffers-other-window' first action in SOURCE."
   (setf (slot-value source 'action)
         (helm-projectile-hack-actions
@@ -966,7 +966,7 @@ Return nil outside a project."
 (defclass helm-source-projectile-buffer-other-frame (helm-source-projectile-buffer)
   ())
 
-(cl-defmethod helm-setup-user-source ((source helm-source-projectile-buffer-other-frame))
+(cl-defmethod helm--setup-source :after ((source helm-source-projectile-buffer-other-frame))
   "Make `helm-buffer-switch-to-buffer-other-frame' first action in SOURCE."
   (setf
    (slot-value source 'action)
