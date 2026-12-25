@@ -84,8 +84,6 @@
     (helm-projectile-mode 1)
     (expect (advice-member-p #'helm-projectile-run-projectile-hooks-after-find-file
                              'helm-find-file-or-marked)
-            :to-be-truthy)
-    (expect (advice-member-p #'helm-projectile--ag-automatic-input 'helm-grep-ag-1)
             :to-be-truthy))
 
   (it "disables without error, clears the remaps and removes the advice"
@@ -575,6 +573,22 @@
   (before-each
     (spy-on 'helm-projectile--ignored-files :and-return-value '("TAGS"))
     (spy-on 'helm-projectile--ignored-directories :and-return-value '("build/")))
+
+  (it "hands helm-grep-ag-1 the input"
+    (spy-on 'helm-grep-ag-1)
+    ;; Helm leaves the command nil when neither ag nor rg is installed.
+    (let ((helm-grep-ag-command "ag %s %s %s"))
+      (helm-projectile--ag-1 "/proj/" "sym"))
+    (expect 'helm-grep-ag-1 :to-have-been-called-with "/proj/" nil "sym"))
+
+  (it "asks for the types to search with a double prefix argument"
+    (spy-on 'helm-grep-ag-1)
+    (spy-on 'helm-grep-ag-get-types :and-return-value '("elisp" "ruby"))
+    (spy-on 'helm-comp-read :and-return-value '("elisp"))
+    (let ((current-prefix-arg '(16))
+          (helm-grep-ag-command "ag %s %s %s"))
+      (helm-projectile--ag-1 "/proj/" nil))
+    (expect 'helm-grep-ag-1 :to-have-been-called-with "/proj/" '("elisp") nil))
 
   (it "uses --ignore for ag and pt"
     (expect (helm-projectile-test--ag-command "ag")
