@@ -556,6 +556,23 @@
       (expect (helm-projectile-test--grep-command "/proj/" nil nil nil nil)
               :to-equal helm-projectile-grep-command)))
 
+  (it "keeps its settings in the session for helm-resume"
+    (let ((projectile-use-git-grep nil)
+          (helm--local-variables nil)
+          (helm-projectile-ignore-strategy 'search-tool))
+      (spy-on 'helm)
+      (helm-projectile-grep-or-ack "/proj/" nil nil nil "*.el")
+      (expect (assoc-default 'helm-grep-default-command helm--local-variables)
+              :to-equal "grep -a -r %e -n%cH -e %p %f")
+      (expect (assoc-default 'helm-grep-include-files helm--local-variables)
+              :to-equal "*.el")
+      (expect (assoc-default 'helm-grep-in-recurse helm--local-variables) :to-be t)
+      (expect (assoc-default 'helm-ff-default-directory helm--local-variables)
+              :to-equal "/proj/")
+      (expect (assq 'helm-grep-ignored-files helm--local-variables) :to-be-truthy)
+      (expect (assq 'helm-grep-ignored-directories helm--local-variables)
+              :to-be-truthy)))
+
   (it "strips the trailing directory from grep when an include is given"
     (let ((projectile-use-git-grep nil))
       (expect (helm-projectile-test--grep-command "/proj/" nil nil nil "*.el")
@@ -577,7 +594,8 @@
   (it "hands helm-grep-ag-1 the input"
     (spy-on 'helm-grep-ag-1)
     ;; Helm leaves the command nil when neither ag nor rg is installed.
-    (let ((helm-grep-ag-command "ag %s %s %s"))
+    (let ((helm-grep-ag-command "ag %s %s %s")
+          (helm--local-variables nil))
       (helm-projectile--ag-1 "/proj/" "sym"))
     (expect 'helm-grep-ag-1 :to-have-been-called-with "/proj/" nil "sym"))
 
@@ -586,9 +604,34 @@
     (spy-on 'helm-grep-ag-get-types :and-return-value '("elisp" "ruby"))
     (spy-on 'helm-comp-read :and-return-value '("elisp"))
     (let ((current-prefix-arg '(16))
-          (helm-grep-ag-command "ag %s %s %s"))
+          (helm-grep-ag-command "ag %s %s %s")
+          (helm--local-variables nil))
       (helm-projectile--ag-1 "/proj/" nil))
     (expect 'helm-grep-ag-1 :to-have-been-called-with "/proj/" '("elisp") nil))
+
+  (it "keeps the command in the session for helm-resume, after the types prompt"
+    (let ((helm--local-variables nil)
+          (current-prefix-arg '(16))
+          (helm-projectile-ignore-strategy 'projectile)
+          (helm-grep-ag-command "ag %s %s %s")
+          stored-at-prompt stored-at-search)
+      (spy-on 'helm-grep--ag-command :and-return-value "rg")
+      (spy-on 'helm-grep-ag-get-types :and-return-value '("elisp"))
+      (spy-on 'helm-comp-read
+              :and-call-fake (lambda (&rest _)
+                               (setq stored-at-prompt
+                                     (assq 'helm-grep-ag-command helm--local-variables))
+                               '("elisp")))
+      ;; `helm-grep-ag-1' starts the session that takes the stored values.
+      (spy-on 'helm-grep-ag-1
+              :and-call-fake (lambda (&rest _)
+                               (setq stored-at-search
+                                     (assoc-default 'helm-grep-ag-command
+                                                    helm--local-variables))))
+      (helm-projectile--ag-1 "/proj/" nil)
+      (expect 'helm-comp-read :to-have-been-called)
+      (expect stored-at-prompt :to-be nil)
+      (expect stored-at-search :to-equal "ag --glob !TAGS --glob !build/ %s %s %s")))
 
   (it "uses --ignore for ag and pt"
     (expect (helm-projectile-test--ag-command "ag")

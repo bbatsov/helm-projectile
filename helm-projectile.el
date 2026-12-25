@@ -1740,6 +1740,18 @@ types (for \"ack\") to include in search."
             :persistent-action #'helm-grep-persistent-action
             :persistent-help "Jump to line (`C-u' Record in mark ring)"
             :requires-pattern 2)))
+    ;; Keep the settings in the session's buffer, as `helm-do-grep-1' does,
+    ;; or `helm-resume' would search with Helm's defaults.
+    (helm-set-local-variable
+     'helm-grep-default-command helm-grep-default-command
+     'helm-grep-default-recurse-command helm-grep-default-recurse-command
+     'helm-grep-in-recurse helm-grep-in-recurse
+     'helm-grep-include-files helm-grep-include-files
+     'helm-grep-ignored-files helm-grep-ignored-files
+     'helm-grep-ignored-directories helm-grep-ignored-directories
+     ;; Where grep runs: Helm falls back to its global value, which
+     ;; `helm-locate' leaves set to wherever it last ran.
+     'helm-ff-default-directory helm-ff-default-directory)
     (helm
      :sources 'helm-source-grep
      :input (when helm-projectile-set-input-automatically
@@ -1888,18 +1900,21 @@ triple prefix argument, ask for TYPES (see `helm-grep-ag')."
                                                   " ")
                                        "%s" "%s"))
          (with-types (member current-prefix-arg '((16) (64))))
-         (current-prefix-arg nil))
-    ;; Not `helm-grep-ag', which takes no INPUT: this is its TYPES prompt.
-    (helm-grep-ag-1 directory
-                    (helm-aif (and with-types (helm-grep-ag-get-types))
-                        (let ((com (capitalize (helm-grep--ag-command))))
-                          (require 'helm-adaptive)
-                          (helm-comp-read (format "%s type: " com) it
-                                          :must-match t
-                                          :marked-candidates t
-                                          :fc-transformer 'helm-adaptive-sort
-                                          :buffer (format "*helm %s types*" com))))
-                    input)))
+         (current-prefix-arg nil)
+         ;; Not `helm-grep-ag', which takes no INPUT: this is its TYPES prompt.
+         (types (helm-aif (and with-types (helm-grep-ag-get-types))
+                    (let ((com (capitalize (helm-grep--ag-command))))
+                      (require 'helm-adaptive)
+                      (helm-comp-read (format "%s type: " com) it
+                                      :must-match t
+                                      :marked-candidates t
+                                      :fc-transformer 'helm-adaptive-sort
+                                      :buffer (format "*helm %s types*" com))))))
+    ;; Kept in the session's buffer, or `helm-resume' would search without
+    ;; the ignore rules.  After the types prompt, which is a session of its
+    ;; own and would take it.
+    (helm-set-local-variable 'helm-grep-ag-command helm-grep-ag-command)
+    (helm-grep-ag-1 directory types input)))
 
 ;;;###autoload
 (defun helm-projectile-ag (&optional options)
