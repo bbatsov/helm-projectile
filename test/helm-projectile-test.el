@@ -714,6 +714,19 @@
           (when (get-buffer "hp-test-dired")
             (kill-buffer "hp-test-dired")))))))
 
+(describe "helm-projectile source setup"
+  ;; `helm-setup-user-source' is the users' own hook: a method of ours on a
+  ;; variant class would hide a user's method on its parent class.
+  (it "sets up the sources without the users' setup hook"
+    (spy-on 'helm-setup-user-source)
+    (cl-flet ((first-action (src) (cdar (helm-get-attr 'action src))))
+      (expect (first-action (helm-make-source "t" 'helm-source-projectile-file-other-tab))
+              :to-be 'helm-ff-find-file-other-tab)
+      (expect (first-action (helm-make-source "t" 'helm-projectile-projects-other-window-source))
+              :to-be 'helm-projectile-switch-project-by-name-other-window)
+      (expect (helm-get-attr 'keymap (helm-make-source "t" 'helm-projectile-projects-source))
+              :to-be helm-projectile-projects-map))))
+
 (describe "helm-projectile other-tab support"
   ;; Helm 4.x gained tab-bar actions; helm-projectile exposes them as
   ;; other-tab command/source variants alongside other-window/other-frame.
