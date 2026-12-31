@@ -7,7 +7,7 @@
 ;; Maintainer: Przemysław Kryger
 ;; Created: 2011-31-07
 ;; Keywords: project, convenience
-;; Version: 1.7.1
+;; Version: 1.8.0
 ;; Package-Requires: ((emacs "28.1") (helm "4.0.1") (projectile "3.3.0"))
 
 ;; This file is NOT part of GNU Emacs.
